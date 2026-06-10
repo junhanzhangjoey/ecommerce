@@ -8,6 +8,8 @@ import com.junhan.ecommerce_backend.repository.ProductRepository;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import org.springframework.transaction.annotation.Transactional;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -20,15 +22,18 @@ public class ProductService {
     private final ProductRepository productRepository;
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
+    private final InventoryService inventoryService;
 
     public ProductService(
             ProductRepository productRepository,
             StringRedisTemplate stringRedisTemplate,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            InventoryService inventoryService
     ) {
         this.productRepository = productRepository;
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
+        this.inventoryService = inventoryService;
     }
 
     public List<Product> getAllProducts() {
@@ -55,13 +60,30 @@ public class ProductService {
     }
 
     public Product getProductById(Long id) {
-        Optional<Product> product = productRepository.findById(id);
-        return product.orElseThrow(() -> new RuntimeException("Product not found"));
+        String cached = stringRedisTemplate.opsForValue().get("products:" + id);
+        if (cached != null && !cached.isBlank()) {
+            try {
+                return objectMapper.readValue(cached, Product.class);
+            } catch (Exception e) {
+                // 缓存坏了就忽略，继续查数据库
+            }
+        }
+        Product product = productRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Product not found"));
+
+        try {
+            String json = objectMapper.writeValueAsString(product);
+            stringRedisTemplate.opsForValue().set("products:" + id, json, Duration.ofMinutes(10));
+        } catch (Exception e) {
+            // 缓存写失败不影响主流程
+        }
+        return product;
     }
 
+    @Transactional
     public Product createProduct(Product product) {
         Product saved = productRepository.save(product);
-        stringRedisTemplate.delete(PRODUCT_CACHE_KEY); // 数据变了，删缓存
+        syncInventoryToRedis(saved);
         return saved;
     }
 
@@ -73,6 +95,7 @@ public class ProductService {
         if (!product.getSellerId().equals(currentUserId)) {
             throw new RuntimeException("You are not the owner of this product");
         }
+
         product.setSellerId(updatedProduct.getSellerId());
         product.setName(updatedProduct.getName());
         product.setDescription(updatedProduct.getDescription());
@@ -80,12 +103,31 @@ public class ProductService {
         product.setStock(updatedProduct.getStock());
 
         Product saved = productRepository.save(product);
-        stringRedisTemplate.delete(PRODUCT_CACHE_KEY); // 数据变了，删缓存
+        inventoryService.updateInventoryStock(saved.getId(), saved.getStock());
+        stringRedisTemplate.delete(PRODUCT_CACHE_KEY);
         return saved;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void deleteProduct(Long id) {
+        Long currentUserId = StpUtil.getLoginIdAsLong();
+
+        Product product = productRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Product not found"));
+
+        if (!product.getSellerId().equals(currentUserId)) {
+            throw new RuntimeException("You are not allowed to modify this product");
+        }
+
         productRepository.deleteById(id);
-        stringRedisTemplate.delete(PRODUCT_CACHE_KEY); // 数据变了，删缓存
+
+        stringRedisTemplate.delete("inventory:sku:" + id);
+        stringRedisTemplate.delete(PRODUCT_CACHE_KEY);
+    }
+
+    private void syncInventoryToRedis(Product product) {
+        String key = "inventory:sku:" + product.getId();
+        stringRedisTemplate.opsForHash().put(key, "available", String.valueOf(product.getStock()));
+        stringRedisTemplate.opsForHash().put(key, "reserved", "0");
     }
 }

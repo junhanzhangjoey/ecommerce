@@ -2,6 +2,7 @@ package com.junhan.ecommerce_backend.entity;
 
 import jakarta.persistence.*;
 import lombok.Data;
+import org.hibernate.annotations.GenericGenerator;
 
 @Entity
 @Table(name = "products")
@@ -9,7 +10,8 @@ import lombok.Data;
 public class Product {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @GeneratedValue(generator = "snowflake")
+    @GenericGenerator(name = "snowflake", strategy = "com.junhan.ecommerce_backend.util.SnowflakeIdGenerator")
     private Long id;
 
     @Column(nullable = false)

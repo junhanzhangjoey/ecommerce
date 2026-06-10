@@ -20,8 +20,23 @@ public class OrderController {
     public Order createOrder(@RequestBody CreateOrderRequest request) {
         StpUtil.checkLogin();
         StpUtil.checkRole("BUYER");
-
         Long buyerId = StpUtil.getLoginIdAsLong();
         return orderService.createOrder(buyerId, request);
+    }
+
+    @PostMapping("/paid/{orderId}")
+    public Order payOrder(@PathVariable Long orderId) {
+        StpUtil.checkLogin();
+        StpUtil.checkRole("BUYER");
+        Long buyerId = StpUtil.getLoginIdAsLong();
+        return orderService.payOrder(buyerId, orderId);
+    }
+
+    @PostMapping("/cancel/{orderId}")
+    public Order cancelOrder(@PathVariable Long orderId) {
+        StpUtil.checkLogin();
+        StpUtil.checkRole("BUYER");
+        Long buyerId = StpUtil.getLoginIdAsLong();
+        return orderService.cancelOrder(buyerId, orderId);
     }
 }
